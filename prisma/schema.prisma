@@ -1,0 +1,607 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mysql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  ADMIN
+  OWNER
+  STAFF
+  CUSTOMER
+}
+
+enum ShopStatus {
+  pending
+  aktif
+  ditolak
+  nonaktif
+}
+
+enum OrderStatus {
+  pending
+  diproses
+  selesai
+  dibatalkan
+}
+
+enum AdminAction {
+  LOGIN
+  APPROVE_SHOP
+  REJECT_SHOP
+  ACTIVATE_SHOP
+  DEACTIVATE_SHOP
+  CREATE_CATEGORY
+  UPDATE_CATEGORY
+  DELETE_CATEGORY
+  ACTIVATE_USER
+  DEACTIVATE_USER
+}
+
+enum ProductEtalaseStatus {
+  aktif
+  nonaktif
+}
+
+enum StockMovementType {
+  IN
+  OUT
+  ADJUST
+}
+
+enum FinanceTransactionType {
+  expense
+  income
+}
+
+enum FinanceTransactionSource {
+  manual
+  otomatis
+}
+
+enum FinancePaymentMethod {
+  kas
+  transfer
+  qris
+}
+
+enum StaffStatus {
+  Aktif
+  Nonaktif
+}
+
+enum NotificationType {
+  order_new
+  order_created
+  order_processed
+  order_completed
+  order_cancelled
+  low_stock
+  shop_approved
+  shop_rejected
+  shop_deactivated
+  chat_message
+}
+
+model User {
+  id                    String    @id @default(cuid())
+  name                  String
+  email                 String    @unique
+  // Null untuk akun Google-only (daftar via Google + OTP HP); akun email/password wajib terisi.
+  passwordHash          String?
+  // Subject (sub) ID token Google; terisi hanya untuk akun yang register via Google.
+  googleSub             String?   @unique
+  // URL foto profil Google (claim `picture` ID token); null untuk akun manual.
+  avatarUrl             String?   @db.VarChar(512)
+  phone                 String?
+  phoneVerifiedAt       DateTime?
+  avatarColor           String?
+  role                  UserRole  @default(CUSTOMER)
+  isActive              Boolean   @default(true)
+  staffRole             String?
+  staffShiftId          String?
+  staffWorkDays         Json?
+  staffBranch           String?
+  staffInternalNote     String?   @db.Text
+  staffLastActive       DateTime?
+  staffLastActiveDevice String?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+
+  ownedShop           Shop?                 @relation("ShopOwner")
+  staffShop           Shop?                 @relation("ShopStaff", fields: [staffShopId], references: [id])
+  staffShopId         String?
+  orders              Order[]               @relation("CustomerOrders")
+  verifiedShops       Shop[]                @relation("ShopVerifier")
+  statusChanges       ShopStatusHistory[]   @relation("StatusChangedBy")
+  orderStatusChanges  OrderStatusHistory[]  @relation("OrderStatusChangedBy")
+  adminLogs           AdminLog[]
+  stockMovements      StockMovement[]       @relation("StockMovementActor")
+  financeTransactions FinanceTransaction[]  @relation("FinanceCreatedBy")
+  notifications       Notification[]        @relation("UserNotifications")
+  conversations       Conversation[]        @relation("CustomerConversations")
+  chatMessages        ChatMessage[]         @relation("ChatMessageSender")
+  chatModerationLogs  ChatModerationLog[]   @relation("ChatModerationSender")
+  addresses           CustomerAddress[]     @relation("CustomerAddresses")
+  shopFollows         ShopFollow[]          @relation("CustomerShopFollows")
+  reviews             ProductReview[]       @relation("CustomerReviews")
+  reviewReports       ReviewReport[]        @relation("ReviewReporter")
+  phoneOtp            PhoneVerificationOtp?
+
+  @@index([role, isActive])
+  @@index([staffShopId])
+}
+
+/// Pendaftaran pelanggan yang belum selesai: akun User baru dibuat SETELAH
+/// OTP nomor HP terverifikasi. Satu baris per email yang sedang mendaftar.
+model PendingCustomerRegistration {
+  id            String   @id @default(cuid())
+  name          String
+  email         String   @unique
+  phone         String
+  // Hash bcrypt password untuk jalur email; null untuk jalur Google.
+  passwordHash  String?
+  // Diisi hanya untuk jalur Google (subject ID token Google terverifikasi).
+  googleSub     String?  @unique
+  // Foto profil Google (claim `picture`); ikut dipindah ke User saat OTP benar.
+  avatarUrl     String?  @db.VarChar(512)
+  // HMAC-SHA256 dari kode OTP 6 digit — kode asli tidak pernah disimpan/dikembalikan
+  // (kecuali mode demo eksplisit OTP_DEV_EXPOSE_CODE).
+  otpHash       String
+  otpExpiresAt  DateTime
+  otpAttempts   Int      @default(0)
+  otpLastSentAt DateTime @default(now())
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@index([phone])
+  @@index([otpExpiresAt])
+}
+
+model Shop {
+  id               String     @id @default(cuid())
+  ownerId          String     @unique
+  name             String
+  slug             String     @unique
+  description      String?    @db.Text
+  phone            String?
+  email            String?
+  address          String?    @db.Text
+  addressNote      String?    @db.Text
+  nib              String?    @unique
+  photoUrl         String?
+  status           ShopStatus @default(pending)
+  statusReason     String?    @db.Text
+  verifiedById     String?
+  verifiedAt       DateTime?
+  operationalHours Json?
+  profileData      Json?
+  createdAt        DateTime   @default(now())
+  updatedAt        DateTime   @updatedAt
+
+  owner               User                 @relation("ShopOwner", fields: [ownerId], references: [id])
+  verifier            User?                @relation("ShopVerifier", fields: [verifiedById], references: [id])
+  staffs              User[]               @relation("ShopStaff")
+  statusHistories     ShopStatusHistory[]
+  products            Product[]
+  orders              Order[]
+  stockMovements      StockMovement[]
+  financeTransactions FinanceTransaction[]
+  notifications       Notification[]
+  conversations       Conversation[]
+  followers           ShopFollow[]         @relation("ShopFollowers")
+
+  @@index([status])
+  @@index([createdAt])
+  @@index([verifiedById])
+}
+
+/// Pelanggan mengikuti toko (tombol "Ikuti" di halaman detail produk).
+/// Satu baris per pasangan pelanggan-toko; mengikuti bersifat idempoten.
+model ShopFollow {
+  id        String   @id @default(cuid())
+  userId    String
+  shopId    String
+  createdAt DateTime @default(now())
+
+  user User @relation("CustomerShopFollows", fields: [userId], references: [id], onDelete: Cascade)
+  shop Shop @relation("ShopFollowers", fields: [shopId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, shopId])
+  @@index([shopId])
+}
+
+model ShopStatusHistory {
+  id          String      @id @default(cuid())
+  shopId      String
+  fromStatus  ShopStatus?
+  toStatus    ShopStatus
+  reason      String?     @db.Text
+  changedById String?
+  createdAt   DateTime    @default(now())
+
+  shop      Shop  @relation(fields: [shopId], references: [id])
+  changedBy User? @relation("StatusChangedBy", fields: [changedById], references: [id])
+
+  @@index([shopId, createdAt])
+}
+
+model Category {
+  id        String   @id @default(cuid())
+  name      String
+  slug      String   @unique
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  products Product[]
+}
+
+model Product {
+  id              String               @id @default(cuid())
+  shopId          String
+  categoryId      String
+  name            String
+  sku             String?
+  description     String?              @db.Text
+  price           Int
+  discountPercent Int?
+  flashSaleEndsAt DateTime?
+  detail          String?
+  stock           Int                  @default(0)
+  stockUnit       String               @default("pcs")
+  minStock        Int                  @default(5)
+  sold            Int                  @default(0)
+  // Agregat ulasan asli (P18/B11), dihitung ulang setiap ulasan aktif berubah.
+  ratingAvg       Float                @default(0)
+  ratingCount     Int                  @default(0)
+  etalaseStatus   ProductEtalaseStatus @default(aktif)
+  isActive        Boolean              @default(true)
+  favorite        Boolean              @default(false)
+  seasonal        Boolean              @default(false)
+  createdAt       DateTime             @default(now())
+  updatedAt       DateTime             @updatedAt
+
+  shop           Shop            @relation(fields: [shopId], references: [id])
+  category       Category        @relation(fields: [categoryId], references: [id])
+  stockMovements StockMovement[]
+  orderItems     OrderItem[]
+  reviews        ProductReview[]
+
+  @@unique([shopId, sku])
+  @@index([shopId])
+  @@index([categoryId])
+  @@index([shopId, etalaseStatus])
+}
+
+model Order {
+  id                  String      @id @default(cuid())
+  code                String      @unique
+  shopId              String
+  customerId          String?
+  customerName        String
+  customerPhone       String?
+  fulfillment         String
+  address             String?     @db.Text
+  note                String?     @db.Text
+  paymentMethod       String
+  paymentStatus       String
+  total               Int
+  status              OrderStatus @default(pending)
+  cancelReason        String?     @db.Text
+  source              String      @default("storefront")
+  completedAt         DateTime?
+  receivedConfirmedAt DateTime?
+  cancelledAt         DateTime?
+  createdAt           DateTime    @default(now())
+  updatedAt           DateTime    @updatedAt
+
+  shop            Shop                 @relation(fields: [shopId], references: [id])
+  customer        User?                @relation("CustomerOrders", fields: [customerId], references: [id])
+  items           OrderItem[]
+  reviews         ProductReview[]
+  payments        Payment[]
+  statusHistories OrderStatusHistory[]
+  stockMovements  StockMovement[]
+
+  @@index([createdAt])
+  @@index([shopId, status])
+  @@index([customerId])
+  @@index([shopId, createdAt])
+}
+
+model OrderStatusHistory {
+  id          String       @id @default(cuid())
+  orderId     String
+  fromStatus  OrderStatus?
+  toStatus    OrderStatus
+  note        String?      @db.Text
+  changedById String?
+  createdAt   DateTime     @default(now())
+
+  order     Order @relation(fields: [orderId], references: [id])
+  changedBy User? @relation("OrderStatusChangedBy", fields: [changedById], references: [id])
+
+  @@index([orderId, createdAt])
+  @@index([changedById])
+}
+
+model OrderItem {
+  id          String  @id @default(cuid())
+  orderId     String
+  productId   String?
+  productName String
+  quantity    Int
+  unitPrice   Int
+  note        String?
+
+  order   Order          @relation(fields: [orderId], references: [id])
+  product Product?       @relation(fields: [productId], references: [id])
+  review  ProductReview?
+
+  @@index([orderId])
+  @@index([productId])
+}
+
+/**
+ * Ulasan produk asli (P18/B11): satu ulasan per baris pesanan (orderItem),
+ * hanya dari pesanan `selesai` milik pelanggan itu sendiri.
+ * `status`: aktif | disembunyikan (disembunyikan otomatis setelah >= 3 laporan).
+ */
+model ProductReview {
+  id          String   @id @default(cuid())
+  productId   String
+  customerId  String
+  orderId     String
+  orderItemId String   @unique
+  rating      Int
+  comment     String?  @db.Text
+  imageUrl    String?  @db.VarChar(512)
+  status      String   @default("aktif")
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  product   Product        @relation(fields: [productId], references: [id], onDelete: Cascade)
+  customer  User           @relation("CustomerReviews", fields: [customerId], references: [id], onDelete: Cascade)
+  order     Order          @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  orderItem OrderItem      @relation(fields: [orderItemId], references: [id], onDelete: Cascade)
+  reports   ReviewReport[]
+
+  @@index([productId, createdAt])
+  @@index([customerId])
+  @@index([status])
+}
+
+/**
+ * Laporan ulasan dari pelanggan lain (P18): satu laporan per pelapor per ulasan.
+ */
+model ReviewReport {
+  id         String   @id @default(cuid())
+  reviewId   String
+  reporterId String
+  reason     String?  @db.Text
+  createdAt  DateTime @default(now())
+
+  review   ProductReview @relation(fields: [reviewId], references: [id], onDelete: Cascade)
+  reporter User          @relation("ReviewReporter", fields: [reporterId], references: [id], onDelete: Cascade)
+
+  @@unique([reviewId, reporterId])
+  @@index([reviewId])
+}
+
+/**
+ * OTP verifikasi nomor HP pasca-login (P19): satu tantangan aktif per akun pelanggan.
+ */
+model PhoneVerificationOtp {
+  id            String   @id @default(cuid())
+  userId        String   @unique
+  phone         String
+  otpHash       String
+  otpExpiresAt  DateTime
+  otpAttempts   Int      @default(0)
+  otpLastSentAt DateTime @default(now())
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([phone])
+  @@index([otpExpiresAt])
+}
+
+/**
+ * Record pembayaran per pesanan (B8): satu baris per percobaan Snap/manual.
+ * `status` memakai kosakata PRD yang sama dengan Order.paymentStatus:
+ * belum | menunggu | dibayar | gagal | expired | refund.
+ */
+model Payment {
+  id            String    @id @default(cuid())
+  orderId       String
+  orderCode     String
+  gateway       String    @default("midtrans")
+  method        String?
+  amount        Int
+  status        String    @default("menunggu")
+  snapToken     String?   @db.VarChar(255)
+  transactionId String?
+  rawStatus     String?
+  paidAt        DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  order Order @relation(fields: [orderId], references: [id])
+
+  @@index([orderId])
+  @@index([orderCode])
+  @@index([status])
+}
+
+model AdminLog {
+  id         String      @id @default(cuid())
+  adminId    String
+  action     AdminAction
+  targetType String
+  targetId   String
+  reason     String?     @db.Text
+  createdAt  DateTime    @default(now())
+
+  admin User @relation(fields: [adminId], references: [id])
+
+  @@index([adminId, createdAt])
+  @@index([targetType, targetId])
+}
+
+model StockMovement {
+  id          String            @id @default(cuid())
+  shopId      String
+  productId   String
+  orderId     String?
+  type        StockMovementType
+  delta       Int
+  stockBefore Int
+  stockAfter  Int
+  reason      String?
+  note        String?           @db.Text
+  actorId     String?
+  createdAt   DateTime          @default(now())
+
+  shop    Shop    @relation(fields: [shopId], references: [id])
+  product Product @relation(fields: [productId], references: [id])
+  order   Order?  @relation(fields: [orderId], references: [id])
+  actor   User?   @relation("StockMovementActor", fields: [actorId], references: [id])
+
+  @@index([shopId, createdAt])
+  @@index([productId, createdAt])
+  @@index([actorId])
+  @@index([orderId])
+}
+
+model FinanceTransaction {
+  id            String                   @id @default(cuid())
+  shopId        String
+  type          FinanceTransactionType
+  source        FinanceTransactionSource @default(manual)
+  reference     String
+  title         String
+  detail        String?                  @db.Text
+  vendor        String?
+  invoiceNumber String?
+  amount        Int
+  categoryId    String?
+  paymentMethod FinancePaymentMethod?
+  paymentLabel  String?
+  date          DateTime
+  timeLabel     String?
+  attachmentUrl String?
+  createdById   String?
+  createdAt     DateTime                 @default(now())
+  updatedAt     DateTime                 @updatedAt
+
+  shop      Shop  @relation(fields: [shopId], references: [id])
+  createdBy User? @relation("FinanceCreatedBy", fields: [createdById], references: [id])
+
+  @@unique([shopId, reference])
+  @@index([shopId, date])
+  @@index([shopId, type, date])
+}
+
+model Notification {
+  id        String           @id @default(cuid())
+  userId    String
+  shopId    String
+  type      NotificationType @default(order_new)
+  title     String
+  message   String           @db.Text
+  data      Json?
+  isRead    Boolean          @default(false)
+  createdAt DateTime         @default(now())
+
+  user User @relation("UserNotifications", fields: [userId], references: [id])
+  shop Shop @relation(fields: [shopId], references: [id])
+
+  @@index([userId, isRead, createdAt])
+  @@index([shopId, createdAt])
+}
+
+model CustomerAddress {
+  id            String   @id @default(cuid())
+  userId        String
+  label         String?
+  recipientName String
+  phone         String
+  address       String   @db.Text
+  detail        String   @db.Text
+  kelurahan     String?
+  kecamatan     String?
+  city          String?
+  postalCode    String?
+  note          String?
+  lat           String?
+  lon           String?
+  isDefault     Boolean  @default(false)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  user User @relation("CustomerAddresses", fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, isDefault])
+}
+
+model Conversation {
+  id                 String    @id @default(cuid())
+  shopId             String
+  customerId         String
+  customerLastReadAt DateTime?
+  ownerLastReadAt    DateTime?
+  lastMessageAt      DateTime  @default(now())
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+
+  shop           Shop                @relation(fields: [shopId], references: [id])
+  customer       User                @relation("CustomerConversations", fields: [customerId], references: [id])
+  messages       ChatMessage[]
+  moderationLogs ChatModerationLog[]
+
+  @@unique([shopId, customerId])
+  @@index([shopId, lastMessageAt])
+  @@index([customerId, lastMessageAt])
+}
+
+model ChatMessage {
+  id             String   @id @default(cuid())
+  conversationId String
+  senderId       String
+  body           String   @db.Text
+  /// Snapshot produk yang ditempelkan ke pesan (mis. chat dari halaman detail produk).
+  product        Json?
+  createdAt      DateTime @default(now())
+
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  sender       User         @relation("ChatMessageSender", fields: [senderId], references: [id])
+
+  @@index([conversationId, createdAt])
+  @@index([senderId])
+}
+
+/// Audit percobaan pelanggaran moderasi chat (kontak pribadi, kata kasar, lampiran).
+/// Pesan yang diblokir tidak disimpan sebagai ChatMessage; isi aslinya disimpan di `body`
+/// (hanya ditampilkan kembali ke pengirim), sedangkan `excerpt` adalah potongan tersamar untuk audit.
+model ChatModerationLog {
+  id             String   @id @default(cuid())
+  conversationId String
+  senderId       String
+  type           String
+  body           String?  @db.Text
+  excerpt        String   @db.Text
+  createdAt      DateTime @default(now())
+
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  sender       User         @relation("ChatModerationSender", fields: [senderId], references: [id])
+
+  @@index([conversationId, createdAt])
+  @@index([senderId, createdAt])
+  @@index([type, createdAt])
+}

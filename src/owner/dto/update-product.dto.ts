@@ -1,0 +1,104 @@
+import { Type } from 'class-transformer';
+import {
+  Allow,
+  IsBoolean,
+  IsDateString,
+  IsIn,
+  IsInt,
+  IsOptional,
+  IsString,
+  Max,
+  MaxLength,
+  Min,
+  MinLength,
+} from 'class-validator';
+
+export class UpdateProductDto {
+  @IsOptional()
+  @IsString()
+  @MinLength(3, { message: 'Nama produk minimal 3 karakter' })
+  @MaxLength(100, { message: 'Nama produk maksimal 100 karakter' })
+  name?: string;
+
+  @IsOptional()
+  @IsString()
+  category?: string;
+
+  @IsOptional()
+  @IsString()
+  categoryId?: string;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt({ message: 'Harga harus bilangan bulat rupiah' })
+  @Min(1, { message: 'Harga harus lebih dari 0' })
+  price?: number;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt({ message: 'minStock harus bilangan bulat' })
+  @Min(0, { message: 'minStock tidak boleh negatif' })
+  minStock?: number;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(500, { message: 'Deskripsi maksimal 500 karakter' })
+  description?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  detail?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(30)
+  stockUnit?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  sku?: string;
+
+  @IsOptional()
+  @IsIn(['aktif', 'nonaktif'])
+  etalase?: string;
+
+  @IsOptional()
+  @IsBoolean()
+  active?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  favorite?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  seasonal?: boolean;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  imageUrl?: string;
+
+  /** Diskon Flash Sale persen (0–99); null = hapus flash sale. */
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt({ message: 'Diskon flash sale harus bilangan bulat persen' })
+  @Min(0)
+  @Max(99)
+  discountPercent?: number | null;
+
+  /** Batas akhir flash sale (ISO string); null = hapus batas. */
+  @IsOptional()
+  @IsDateString()
+  flashSaleEndsAt?: string | null;
+
+  @IsOptional()
+  @Allow()
+  photos?: unknown;
+
+  @IsOptional()
+  @Allow()
+  stock?: unknown;
+}
