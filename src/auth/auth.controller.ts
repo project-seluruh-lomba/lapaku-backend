@@ -67,7 +67,8 @@ export class AuthController {
   @Post('register-owner')
   @UseInterceptors(
     FileInterceptor('photo', {
-      dest: 'uploads',
+      // Di Vercel (serverless) filesystem deployment read-only; hanya /tmp yang bisa ditulis.
+      dest: process.env.VERCEL ? '/tmp/uploads' : 'uploads',
       limits: { fileSize: 2 * 1024 * 1024 },
       fileFilter: (_req, file, callback) => {
         const ok =
