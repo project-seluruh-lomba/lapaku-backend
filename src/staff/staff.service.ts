@@ -6,7 +6,6 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import {
-  FinancePaymentMethod,
   FinanceTransactionSource,
   FinanceTransactionType,
   NotificationType,
@@ -30,6 +29,10 @@ import {
   notifyLowStock,
   notifyShopUsers,
 } from '../common/utils/notifications';
+import {
+  financePaymentLabel,
+  mapFinancePaymentMethod,
+} from '../common/utils/finance-payment-method';
 import { markOrderPaidAsLunas } from '../payments/mark-order-paid.util';
 import { StaffAdjustStockDto } from './dto/staff-adjust-stock.dto';
 import { StaffChangePasswordDto } from './dto/staff-change-password.dto';
@@ -858,6 +861,10 @@ export class StaffService {
     });
     if (existing) return;
 
+    const paidPayment = await tx.payment.findFirst({
+      where: { orderId: order.id, status: 'dibayar' },
+      orderBy: [{ paidAt: 'desc' }, { createdAt: 'desc' }],
+    });
     const now = new Date();
     await tx.financeTransaction.create({
       data: {
@@ -869,8 +876,13 @@ export class StaffService {
         detail: order.code,
         amount: order.total,
         categoryId: null,
-        paymentMethod: this.mapPaymentMethod(order.paymentMethod),
-        paymentLabel: order.paymentMethod,
+        paymentMethod: mapFinancePaymentMethod(
+          paidPayment?.method ?? order.paymentMethod,
+        ),
+        paymentLabel: financePaymentLabel(
+          paidPayment?.method,
+          order.paymentMethod,
+        ),
         date: now,
         timeLabel:
           now.toLocaleTimeString('id-ID', {
@@ -880,17 +892,6 @@ export class StaffService {
         createdById: actorId,
       },
     });
-  }
-
-  private mapPaymentMethod(value?: string | null): FinancePaymentMethod | null {
-    const normalized = (value || '').toLowerCase();
-    if (normalized.includes('kas') || normalized.includes('tunai'))
-      return FinancePaymentMethod.kas;
-    if (normalized.includes('qris')) return FinancePaymentMethod.qris;
-    if (normalized.includes('transfer') || normalized.includes('bank')) {
-      return FinancePaymentMethod.transfer;
-    }
-    return null;
   }
 
   private async getProductSummary(shopId: string) {

@@ -20,6 +20,10 @@ import {
   type MappedPaymentStatus,
   type SnapTransactionResult,
 } from './midtrans.service';
+import {
+  financePaymentLabel,
+  mapFinancePaymentMethod,
+} from '../common/utils/finance-payment-method';
 
 /** Batas waktu pembayaran online sebelum pesanan dibatalkan otomatis (24 jam). */
 export const PAYMENT_EXPIRY_MS = 24 * 60 * 60 * 1000;
@@ -189,6 +193,30 @@ export class PaymentsService {
               status: 'dibayar',
               paidAt: now,
               ...patchFromWebhook,
+            },
+          });
+        }
+        // Channel asli (payment_type) untuk klasifikasi keuangan: backfill
+        // baris Payment yang sudah lunas lebih dulu (mis. ditandai kasir)
+        // dan pemasukan otomatisnya bila sudah terbuat saat pesanan selesai.
+        if (dto.payment_type) {
+          if (latest?.status === 'dibayar') {
+            await tx.payment.update({
+              where: { id: latest.id },
+              data: {
+                method: dto.payment_type,
+                rawStatus: dto.transaction_status ?? latest.rawStatus,
+              },
+            });
+          }
+          await tx.financeTransaction.updateMany({
+            where: { shopId: order.shopId, reference: `ORD-${order.code}` },
+            data: {
+              paymentMethod: mapFinancePaymentMethod(dto.payment_type),
+              paymentLabel: financePaymentLabel(
+                dto.payment_type,
+                order.paymentMethod,
+              ),
             },
           });
         }

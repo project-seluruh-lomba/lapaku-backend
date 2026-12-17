@@ -7,7 +7,6 @@ import {
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import {
-  FinancePaymentMethod,
   FinanceTransactionSource,
   FinanceTransactionType,
   NotificationType,
@@ -33,6 +32,10 @@ import {
   notifyLowStock,
   notifyShopUsers,
 } from '../common/utils/notifications';
+import {
+  financePaymentLabel,
+  mapFinancePaymentMethod,
+} from '../common/utils/finance-payment-method';
 import { markOrderPaidAsLunas } from '../payments/mark-order-paid.util';
 import { RegisterOwnerDto } from '../auth/dto/register.dto';
 import { LoginDto } from '../auth/dto/login.dto';
@@ -1735,6 +1738,10 @@ export class OwnerService {
       where: { shopId, reference: ref },
     });
     if (exists) return;
+    const paidPayment = await tx.payment.findFirst({
+      where: { orderId: order.id, status: 'dibayar' },
+      orderBy: [{ paidAt: 'desc' }, { createdAt: 'desc' }],
+    });
     await tx.financeTransaction.create({
       data: {
         shopId,
@@ -1745,8 +1752,13 @@ export class OwnerService {
         detail: order.code,
         amount: order.total,
         categoryId: null,
-        paymentMethod: this.mapPaymentMethod(order.paymentMethod),
-        paymentLabel: order.paymentMethod,
+        paymentMethod: mapFinancePaymentMethod(
+          paidPayment?.method ?? order.paymentMethod,
+        ),
+        paymentLabel: financePaymentLabel(
+          paidPayment?.method,
+          order.paymentMethod,
+        ),
         date: new Date(),
         timeLabel:
           new Date().toLocaleTimeString('id-ID', {
@@ -1756,15 +1768,6 @@ export class OwnerService {
         createdById: actorId,
       },
     });
-  }
-  private mapPaymentMethod(value?: string | null): FinancePaymentMethod | null {
-    const v = (value || '').toLowerCase();
-    if (v.includes('kas') || v.includes('tunai'))
-      return FinancePaymentMethod.kas;
-    if (v.includes('qris')) return FinancePaymentMethod.qris;
-    if (v.includes('transfer') || v.includes('bank'))
-      return FinancePaymentMethod.transfer;
-    return null;
   }
   private mapUser(u: any) {
     return {
