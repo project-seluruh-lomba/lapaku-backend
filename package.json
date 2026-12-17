@@ -10,6 +10,7 @@
     },
     "scripts": {
         "build": "nest build",
+        "vercel-build": "sh vercel-build.sh",
         "format": "prettier --write \"src/**/*.ts\" \"test/**/*.ts\"",
         "postinstall": "prisma generate",
         "db:up": "docker compose up -d",
