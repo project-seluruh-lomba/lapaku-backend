@@ -1,10 +1,10 @@
 #!/bin/sh
 set -e
 
-# Migrasi + seed hanya untuk build Production (preview tidak menyentuh DB production).
+# Migrasi hanya untuk build Production (preview tidak menyentuh DB production).
+# Seed demo dijalankan sekali secara manual, tidak setiap deploy.
 if [ "$VERCEL_ENV" = "production" ] && [ -n "$DATABASE_URL" ]; then
   npx prisma migrate deploy
-  npx prisma db seed
 fi
 
 npm run build
