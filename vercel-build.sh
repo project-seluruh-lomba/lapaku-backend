@@ -5,6 +5,7 @@ set -e
 # Seed demo dijalankan sekali secara manual, tidak setiap deploy.
 if [ "$VERCEL_ENV" = "production" ] && [ -n "$DATABASE_URL" ]; then
   npx prisma migrate deploy
+  node scripts/one-time-lapaku-production.mjs
 fi
 
 npm run build
