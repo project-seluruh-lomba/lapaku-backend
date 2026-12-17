@@ -204,7 +204,7 @@ await prisma.$transaction(async (tx) => {
     }
     console.log(`Pesanan ${spec.code} disalin beserta pemasukan ${spec.paymentLabel}.`);
   }
-});
+}, { timeout: 180000, maxWait: 60000 });
 
 console.log('Script sekali pakai selesai.');
 await prisma.$disconnect();
