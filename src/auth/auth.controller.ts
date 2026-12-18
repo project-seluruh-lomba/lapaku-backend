@@ -70,6 +70,13 @@ export class AuthController {
   }
 
   @Public()
+  @Throttle({ default: { limit: 5, ttl: 60000 } })
+  @Post('register-owner/photo/sign')
+  signOwnerShopPhoto() {
+    return this.owner.signShopPhotoUpload();
+  }
+
+  @Public()
   @Throttle({ default: { limit: 10, ttl: 60000 } })
   @Post('register-owner')
   @UseInterceptors(

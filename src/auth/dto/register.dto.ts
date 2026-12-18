@@ -50,6 +50,12 @@ export class RegisterOwnerDto {
   @Matches(/^\d{13}$/, { message: 'NIB harus 13 digit angka' })
   nib?: string;
 
+  /** Slogan/keunikan merek yang tayang di profil toko (opsional). */
+  @IsOptional()
+  @IsString()
+  @MaxLength(160, { message: 'Slogan maksimal 160 karakter' })
+  tagline?: string;
+
   /** Kode OTP 6 digit dari WhatsApp untuk verifikasi nomor HP pemilik. */
   @Matches(/^\d{6}$/, { message: 'Kode OTP harus 6 digit angka' })
   otpCode!: string;

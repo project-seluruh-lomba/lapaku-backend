@@ -6,6 +6,7 @@ import {
   HttpStatus,
   Injectable,
   NotFoundException,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
@@ -21,7 +22,12 @@ import {
   UserRole,
 } from '@prisma/client';
 import * as bcrypt from 'bcryptjs';
-import { createHmac, randomInt, timingSafeEqual } from 'node:crypto';
+import {
+  createHash,
+  createHmac,
+  randomInt,
+  timingSafeEqual,
+} from 'node:crypto';
 import { PrismaService } from '../prisma/prisma.service';
 import { AdminLogService } from '../common/services/admin-log.service';
 import { OtpSenderService } from '../auth/services/otp-sender.service';
@@ -48,6 +54,7 @@ import { LoginDto } from '../auth/dto/login.dto';
 const OTP_TTL_MS = 5 * 60 * 1000;
 const OTP_MAX_ATTEMPTS = 5;
 const OTP_RESEND_COOLDOWN_MS = 30 * 1000;
+const SHOP_PHOTO_FOLDER = 'ratis/shops';
 
 type AuthLikeUser = {
   id: string;
@@ -195,6 +202,43 @@ export class OwnerService {
     return challenge.id;
   }
 
+  private cloudinaryConfig() {
+    const read = (key: string) =>
+      (this.config?.get<string>(key) ?? process.env[key] ?? '').trim();
+    const cloudName = read('CLOUDINARY_CLOUD_NAME');
+    const apiKey = read('CLOUDINARY_API_KEY');
+    const apiSecret = read('CLOUDINARY_API_SECRET');
+    if (!cloudName || !apiKey || !apiSecret) return null;
+    return { cloudName, apiKey, apiSecret };
+  }
+
+  /**
+   * Parameter signed upload foto usaha ke Cloudinary (folder ratis/shops)
+   * untuk pendaftaran owner; frontend mengunggah berkas langsung lalu
+   * mengirim secure_url sebagai `photoUrl` pada register.
+   */
+  signShopPhotoUpload() {
+    const cloudinary = this.cloudinaryConfig();
+    if (!cloudinary) {
+      throw new ServiceUnavailableException(
+        'Upload foto toko belum dikonfigurasi (Cloudinary)',
+      );
+    }
+    const timestamp = Math.floor(Date.now() / 1000);
+    const signature = createHash('sha1')
+      .update(
+        `folder=${SHOP_PHOTO_FOLDER}&timestamp=${timestamp}${cloudinary.apiSecret}`,
+      )
+      .digest('hex');
+    return {
+      cloudName: cloudinary.cloudName,
+      apiKey: cloudinary.apiKey,
+      timestamp,
+      signature,
+      folder: SHOP_PHOTO_FOLDER,
+    };
+  }
+
   async register(dto: RegisterOwnerDto) {
     const email = dto.email.trim().toLowerCase();
     const phone = this.normalizePhoneOrThrow(dto.phone);
@@ -211,6 +255,20 @@ export class OwnerService {
       slugify(dto.shopName) || 'umkm-ratis',
     );
     const nib = this.normalizeNib(dto.nib, null);
+    const tagline = dto.tagline?.trim() || null;
+    const photoUrl = dto.photoUrl?.trim() || null;
+    // URL Cloudinary dari cloud lain ditolak; URL cloud sendiri (hasil
+    // signed upload) dan nama berkas legacy dari multipart tetap diterima.
+    const cloudinary = this.cloudinaryConfig();
+    if (
+      cloudinary &&
+      photoUrl?.startsWith('https://res.cloudinary.com/') &&
+      !photoUrl.startsWith(
+        `https://res.cloudinary.com/${cloudinary.cloudName}/image/upload/`,
+      )
+    ) {
+      throw new BadRequestException('URL foto usaha tidak valid.');
+    }
     try {
       const created = await this.prisma.$transaction(async (tx) => {
         const user = await tx.user.create({
@@ -233,7 +291,8 @@ export class OwnerService {
             email,
             address: dto.address.trim(),
             nib,
-            photoUrl: dto.photoUrl?.trim() || null,
+            photoUrl,
+            ...(tagline ? { profileData: { tagline } } : {}),
             status: ShopStatus.pending,
             statusHistories: {
               create: {
