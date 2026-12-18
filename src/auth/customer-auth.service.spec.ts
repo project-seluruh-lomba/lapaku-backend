@@ -93,6 +93,11 @@ describe('CustomerAuthService', () => {
       expect(service.normalizePhone('0812-3456-7890')).toBe('+6281234567890');
     });
 
+    it('mengubah nomor lokal 8xx tanpa 0 menjadi +628xx', () => {
+      expect(service.normalizePhone('81234567890')).toBe('+6281234567890');
+      expect(service.normalizePhone('8 1234 5678 90')).toBe('+6281234567890');
+    });
+
     it('mempertahankan format +62 dan 62', () => {
       expect(service.normalizePhone('+62 812 3456 7890')).toBe(
         '+6281234567890',

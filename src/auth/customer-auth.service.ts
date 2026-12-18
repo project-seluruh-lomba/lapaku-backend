@@ -653,7 +653,7 @@ export class CustomerAuthService {
     };
   }
 
-  /** Normalisasi ke E.164: 08xx -> +628xx, 62xx -> +62xx, semua format lain +<digits>. */
+  /** Normalisasi ke E.164: 08xx/8xx -> +628xx, 62xx -> +62xx, semua format lain +<digits>. */
   normalizePhone(raw: string): string | null {
     const stripped = raw.replace(/[\s().-]/g, '');
     let digits: string;
@@ -663,6 +663,9 @@ export class CustomerAuthService {
       digits = stripped;
     } else if (stripped.startsWith('0')) {
       digits = `62${stripped.slice(1)}`;
+    } else if (stripped.startsWith('8')) {
+      // Nomor lokal tanpa 0 di depan: 8xx -> +628xx.
+      digits = `62${stripped}`;
     } else {
       digits = stripped;
     }

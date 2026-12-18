@@ -2144,6 +2144,10 @@ export class OwnerService {
       digits = stripped;
     } else if (stripped.startsWith('0')) {
       digits = `62${stripped.slice(1)}`;
+    } else if (stripped.startsWith('8')) {
+      // Nomor lokal tanpa 0 di depan (mis. form register owner yang
+      // menampilkan awalan +62 terpisah): 8xx -> +628xx.
+      digits = `62${stripped}`;
     } else {
       digits = stripped;
     }
