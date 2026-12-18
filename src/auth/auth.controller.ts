@@ -63,6 +63,13 @@ export class AuthController {
   }
 
   @Public()
+  @Throttle({ default: { limit: 5, ttl: 60000 } })
+  @Post('register-owner/request-otp')
+  requestOwnerRegisterOtp(@Body() dto: RequestPhoneOtpDto) {
+    return this.owner.requestRegistrationOtp(dto.phone);
+  }
+
+  @Public()
   @Throttle({ default: { limit: 10, ttl: 60000 } })
   @Post('register-owner')
   @UseInterceptors(

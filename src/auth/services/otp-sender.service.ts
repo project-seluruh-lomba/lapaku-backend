@@ -55,7 +55,7 @@ export class OtpSenderService {
     form.append('target', phoneE164.replace(/^\+/, ''));
     form.append(
       'message',
-      `Kode verifikasi Ratis kamu ${code}. Jangan bagikan kode ini ke siapa pun. Berlaku 5 menit.`,
+      `Kode verifikasi Lapaku kamu ${code}. Jangan bagikan kode ini ke siapa pun. Berlaku 5 menit.`,
     );
     form.append('countryCode', '62');
 

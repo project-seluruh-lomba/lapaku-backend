@@ -413,6 +413,23 @@ model PhoneVerificationOtp {
 }
 
 /**
+ * OTP verifikasi nomor HP saat pendaftaran Pemilik UMKM: satu tantangan aktif
+ * per nomor HP. Akun owner baru dibuat setelah kode OTP benar.
+ */
+model OwnerRegistrationOtp {
+  id            String   @id @default(cuid())
+  phone         String   @unique
+  otpHash       String
+  otpExpiresAt  DateTime
+  otpAttempts   Int      @default(0)
+  otpLastSentAt DateTime @default(now())
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@index([otpExpiresAt])
+}
+
+/**
  * Record pembayaran per pesanan (B8): satu baris per percobaan Snap/manual.
  * `status` memakai kosakata PRD yang sama dengan Order.paymentStatus:
  * belum | menunggu | dibayar | gagal | expired | refund.

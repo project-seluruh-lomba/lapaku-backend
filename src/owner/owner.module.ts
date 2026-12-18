@@ -4,6 +4,7 @@ import { ConfigService } from '@nestjs/config';
 import { OwnerController } from './owner.controller';
 import { OwnerService } from './owner.service';
 import { AdminLogService } from '../common/services/admin-log.service';
+import { OtpSenderService } from '../auth/services/otp-sender.service';
 
 @Module({
   imports: [
@@ -19,7 +20,7 @@ import { AdminLogService } from '../common/services/admin-log.service';
     }),
   ],
   controllers: [OwnerController],
-  providers: [OwnerService, AdminLogService],
+  providers: [OwnerService, AdminLogService, OtpSenderService],
   exports: [OwnerService, JwtModule],
 })
 export class OwnerModule {}

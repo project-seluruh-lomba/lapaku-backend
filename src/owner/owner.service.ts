@@ -2,9 +2,12 @@ import {
   BadRequestException,
   ConflictException,
   ForbiddenException,
+  HttpException,
+  HttpStatus,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import {
   FinanceTransactionSource,
@@ -18,8 +21,10 @@ import {
   UserRole,
 } from '@prisma/client';
 import * as bcrypt from 'bcryptjs';
+import { createHmac, randomInt, timingSafeEqual } from 'node:crypto';
 import { PrismaService } from '../prisma/prisma.service';
 import { AdminLogService } from '../common/services/admin-log.service';
+import { OtpSenderService } from '../auth/services/otp-sender.service';
 import {
   getPagination,
   parseDateEndWib,
@@ -40,6 +45,10 @@ import { markOrderPaidAsLunas } from '../payments/mark-order-paid.util';
 import { RegisterOwnerDto } from '../auth/dto/register.dto';
 import { LoginDto } from '../auth/dto/login.dto';
 
+const OTP_TTL_MS = 5 * 60 * 1000;
+const OTP_MAX_ATTEMPTS = 5;
+const OTP_RESEND_COOLDOWN_MS = 30 * 1000;
+
 type AuthLikeUser = {
   id: string;
   role: UserRole;
@@ -54,6 +63,8 @@ export class OwnerService {
     private prisma: PrismaService,
     private jwt: JwtService,
     private adminLog: AdminLogService,
+    private config: ConfigService,
+    private otpSender: OtpSenderService,
   ) {}
 
   async login(dto: LoginDto) {
@@ -80,8 +91,117 @@ export class OwnerService {
     };
   }
 
+  /** Kirim (atau kirim ulang) OTP WhatsApp untuk verifikasi nomor HP pendaftaran owner. */
+  async requestRegistrationOtp(rawPhone: string) {
+    const phone = this.normalizePhoneOrThrow(rawPhone);
+
+    const used = await this.prisma.user.findFirst({
+      where: { phone },
+      select: { id: true },
+    });
+    if (used) {
+      throw new ConflictException(
+        'Nomor HP ini sudah terdaftar. Silakan login.',
+      );
+    }
+
+    const existing = await this.prisma.ownerRegistrationOtp.findUnique({
+      where: { phone },
+      select: { otpLastSentAt: true },
+    });
+    if (existing) {
+      const waitMs =
+        OTP_RESEND_COOLDOWN_MS - (Date.now() - existing.otpLastSentAt.getTime());
+      if (waitMs > 0) {
+        throw new HttpException(
+          {
+            message: `Tunggu ${Math.ceil(waitMs / 1000)} detik sebelum kirim ulang kode.`,
+            code: 'OTP_RESEND_COOLDOWN',
+          },
+          HttpStatus.TOO_MANY_REQUESTS,
+        );
+      }
+    }
+
+    const code = this.generateOtpCode();
+    // Kirim dulu: pengiriman gagal tidak menulis tantangan baru.
+    const sendResult = await this.otpSender.sendWhatsAppOtp(phone, code);
+
+    const now = new Date();
+    const expiresAt = new Date(now.getTime() + OTP_TTL_MS);
+    const fields = {
+      otpHash: this.hashOtp(phone, code),
+      otpExpiresAt: expiresAt,
+      otpAttempts: 0,
+      otpLastSentAt: now,
+    };
+    await this.prisma.ownerRegistrationOtp.upsert({
+      where: { phone },
+      create: { phone, ...fields },
+      update: fields,
+    });
+
+    return {
+      phone,
+      phoneMasked: this.maskPhone(phone),
+      expiresAt: expiresAt.toISOString(),
+      expiresInSeconds: OTP_TTL_MS / 1000,
+      resendAfterSeconds: OTP_RESEND_COOLDOWN_MS / 1000,
+      ...(sendResult.devOtp ? { devOtp: sendResult.devOtp } : {}),
+    };
+  }
+
+  /** Validasi kode OTP pendaftaran owner; mengembalikan id tantangan untuk dihapus. */
+  private async assertOwnerRegistrationOtp(phone: string, code: string) {
+    const challenge = await this.prisma.ownerRegistrationOtp.findUnique({
+      where: { phone },
+    });
+    if (!challenge) {
+      throw new BadRequestException(
+        'Minta kode OTP terlebih dahulu untuk nomor HP ini.',
+      );
+    }
+    if (challenge.otpExpiresAt.getTime() <= Date.now()) {
+      await this.prisma.ownerRegistrationOtp
+        .delete({ where: { id: challenge.id } })
+        .catch(() => undefined);
+      throw new BadRequestException(
+        'Kode OTP kedaluwarsa. Kirim kode baru untuk melanjutkan.',
+      );
+    }
+    if (challenge.otpAttempts >= OTP_MAX_ATTEMPTS) {
+      throw new HttpException(
+        {
+          message:
+            'Percobaan OTP terlalu banyak. Kirim kode baru untuk melanjutkan.',
+          code: 'OTP_ATTEMPTS_EXHAUSTED',
+        },
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
+    }
+    if (!this.otpMatches(phone, code, challenge.otpHash)) {
+      const attempts = challenge.otpAttempts + 1;
+      await this.prisma.ownerRegistrationOtp.update({
+        where: { id: challenge.id },
+        data: { otpAttempts: attempts },
+      });
+      const left = OTP_MAX_ATTEMPTS - attempts;
+      throw new BadRequestException(
+        left > 0
+          ? `Kode OTP salah. Sisa percobaan: ${left}.`
+          : 'Kode OTP salah dan percobaan habis. Kirim kode baru untuk melanjutkan.',
+      );
+    }
+    return challenge.id;
+  }
+
   async register(dto: RegisterOwnerDto) {
     const email = dto.email.trim().toLowerCase();
+    const phone = this.normalizePhoneOrThrow(dto.phone);
+    const otpChallengeId = await this.assertOwnerRegistrationOtp(
+      phone,
+      dto.otpCode,
+    );
     const existing = await this.prisma.user.findUnique({ where: { email } });
     if (existing) throw new ConflictException('Email sudah terdaftar');
     if (dto.confirmPassword !== dto.password)
@@ -99,7 +219,8 @@ export class OwnerService {
             email,
             passwordHash,
             role: UserRole.OWNER,
-            phone: dto.phone.trim(),
+            phone,
+            phoneVerifiedAt: new Date(),
           },
         });
         const shop = await tx.shop.create({
@@ -108,7 +229,7 @@ export class OwnerService {
             name: dto.shopName.trim(),
             slug,
             description: dto.description.trim(),
-            phone: dto.phone.trim(),
+            phone,
             email,
             address: dto.address.trim(),
             nib,
@@ -123,6 +244,9 @@ export class OwnerService {
               },
             },
           },
+        });
+        await tx.ownerRegistrationOtp.delete({
+          where: { id: otpChallengeId },
         });
         return { user, shop };
       });
@@ -2008,6 +2132,55 @@ export class OwnerService {
   }
   private visualFor(_categoryId: string, i: number) {
     return ['lapis', 'pastel', 'risol', 'brownies'][i % 4];
+  }
+
+  /** Normalisasi ke E.164: 08xx -> +628xx, 62xx -> +62xx, format lain +<digits>. */
+  private normalizePhone(raw: string): string | null {
+    const stripped = raw.replace(/[\s().-]/g, '');
+    let digits: string;
+    if (stripped.startsWith('+')) {
+      digits = stripped.slice(1);
+    } else if (stripped.startsWith('62')) {
+      digits = stripped;
+    } else if (stripped.startsWith('0')) {
+      digits = `62${stripped.slice(1)}`;
+    } else {
+      digits = stripped;
+    }
+    if (!/^[1-9]\d{7,14}$/.test(digits)) return null;
+    return `+${digits}`;
+  }
+
+  private normalizePhoneOrThrow(raw: string): string {
+    const phone = this.normalizePhone(raw);
+    if (!phone) {
+      throw new BadRequestException('Format nomor HP tidak valid.');
+    }
+    return phone;
+  }
+
+  private maskPhone(phoneE164: string): string {
+    if (phoneE164.length <= 8) return `${phoneE164.slice(0, 3)}••••`;
+    return `${phoneE164.slice(0, 5)}••••${phoneE164.slice(-4)}`;
+  }
+
+  private generateOtpCode(): string {
+    return String(randomInt(100000, 1000000));
+  }
+
+  private hashOtp(phone: string, code: string): string {
+    const secret = this.config.get<string>('JWT_SECRET') ?? 'ratis-dev-secret-ganti';
+    return createHmac('sha256', secret)
+      .update(`${phone}:${code}`)
+      .digest('hex');
+  }
+
+  private otpMatches(phone: string, code: string, expectedHash: string): boolean {
+    const actual = Buffer.from(this.hashOtp(phone, code), 'hex');
+    const expected = Buffer.from(expectedHash, 'hex');
+    return (
+      actual.length === expected.length && timingSafeEqual(actual, expected)
+    );
   }
   private mapOwnerNotification(item: any) {
     const data = (item.data ?? null) as {
