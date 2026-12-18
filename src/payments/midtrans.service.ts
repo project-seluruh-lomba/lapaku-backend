@@ -102,10 +102,10 @@ export class MidtransService {
         body: JSON.stringify({
           transaction_details: { order_id: dto.orderId, gross_amount: grossAmount },
           item_details: dto.items.map((item) => ({
-            id: item.id ?? item.name,
+            id: (item.id || item.name).slice(0, 50),
             price: item.price,
             quantity: item.quantity,
-            name: item.name,
+            name: item.name.slice(0, 50),
           })),
           customer_details: {
             first_name: dto.customer.firstName,
