@@ -401,6 +401,8 @@ export class OwnerService {
       nibRegistration: dto.nibRegistration ?? profileData.nibRegistration,
       deliveryServices: dto.deliveryServices ?? profileData.deliveryServices,
     };
+    if (typeof nextProfile.logoUrl === 'string' && nextProfile.logoUrl)
+      this.assertValidShopPhotoUrl(nextProfile.logoUrl);
     const updated = await this.prisma.shop.update({
       where: { id: shop.id },
       data: {

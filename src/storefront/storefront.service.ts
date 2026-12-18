@@ -95,6 +95,7 @@ export class StorefrontService {
           slug: true,
           description: true,
           photoUrl: true,
+          profileData: true,
           _count: { select: { products: true } },
         },
       }),
@@ -106,6 +107,7 @@ export class StorefrontService {
         slug: shop.slug,
         description: shop.description,
         photoUrl: shop.photoUrl,
+        logoUrl: (shop.profileData as Record<string, any> | null)?.logoUrl ?? null,
         productCount: shop._count.products,
       })),
       meta: { page, limit, total },
@@ -122,6 +124,7 @@ export class StorefrontService {
         description: true,
         address: true,
         photoUrl: true,
+        profileData: true,
         products: {
           where: { isActive: true },
           orderBy: { createdAt: 'desc' },
@@ -142,9 +145,11 @@ export class StorefrontService {
       },
     });
     if (!shop) throw new NotFoundException('Toko tidak ditemukan');
+    const { profileData, ...shopPublic } = shop;
     return {
       data: {
-        ...shop,
+        ...shopPublic,
+        logoUrl: (profileData as Record<string, any> | null)?.logoUrl ?? null,
         products: shop.products.map((product) => ({
           ...product,
           effectivePrice: effectiveProductPrice(product),
