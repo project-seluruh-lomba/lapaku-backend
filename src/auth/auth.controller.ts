@@ -70,7 +70,9 @@ export class AuthController {
   }
 
   @Public()
-  @Throttle({ default: { limit: 5, ttl: 60000 } })
+  // Cukup longgar untuk unggah beberapa foto produk/toko sekaligus (owner
+  // mengunggah 1 foto utama + beberapa galeri dalam satu sesi form).
+  @Throttle({ default: { limit: 30, ttl: 60000 } })
   @Post('register-owner/photo/sign')
   signOwnerShopPhoto() {
     return this.owner.signShopPhotoUpload();

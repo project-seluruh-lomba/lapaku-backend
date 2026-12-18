@@ -56,6 +56,9 @@ const OTP_TTL_MS = 5 * 60 * 1000;
 const OTP_MAX_ATTEMPTS = 5;
 const OTP_RESEND_COOLDOWN_MS = 30 * 1000;
 const SHOP_PHOTO_FOLDER = 'ratis/shops';
+const PRODUCT_PHOTO_FOLDER = 'ratis/products';
+/** Batas galeri produk: 1 foto utama + maksimal 4 foto tambahan. */
+const MAX_PRODUCT_EXTRA_IMAGES = 4;
 
 type AuthLikeUser = {
   id: string;
@@ -235,26 +238,50 @@ export class OwnerService {
     }
   }
 
-  signShopPhotoUpload() {
+  private signCloudinaryUpload(folder: string, label: string) {
     const cloudinary = this.cloudinaryConfig();
     if (!cloudinary) {
       throw new ServiceUnavailableException(
-        'Upload foto toko belum dikonfigurasi (Cloudinary)',
+        `Upload ${label} belum dikonfigurasi (Cloudinary)`,
       );
     }
     const timestamp = Math.floor(Date.now() / 1000);
     const signature = createHash('sha1')
-      .update(
-        `folder=${SHOP_PHOTO_FOLDER}&timestamp=${timestamp}${cloudinary.apiSecret}`,
-      )
+      .update(`folder=${folder}&timestamp=${timestamp}${cloudinary.apiSecret}`)
       .digest('hex');
     return {
       cloudName: cloudinary.cloudName,
       apiKey: cloudinary.apiKey,
       timestamp,
       signature,
-      folder: SHOP_PHOTO_FOLDER,
+      folder,
     };
+  }
+
+  signShopPhotoUpload() {
+    return this.signCloudinaryUpload(SHOP_PHOTO_FOLDER, 'foto toko');
+  }
+
+  /** Parameter signed upload foto produk ke Cloudinary (folder ratis/products). */
+  signProductPhotoUpload() {
+    return this.signCloudinaryUpload(PRODUCT_PHOTO_FOLDER, 'foto produk');
+  }
+
+  /**
+   * Bersihkan & validasi URL foto produk dari klien: trim, buang yang kosong,
+   * tolak URL Cloudinary dari cloud lain, batasi galeri tambahan.
+   * Mengembalikan URL yang aman disimpan; pemanggil gagal 400 bila tidak valid.
+   */
+  private sanitizeProductImages(imageUrl: unknown, images: unknown) {
+    const cleanMain =
+      typeof imageUrl === 'string' && imageUrl.trim() ? imageUrl.trim() : null;
+    if (cleanMain) this.assertValidShopPhotoUrl(cleanMain);
+    const cleanExtras = (Array.isArray(images) ? images : [])
+      .filter((url): url is string => typeof url === 'string' && url.trim().length > 0)
+      .map((url) => url.trim())
+      .slice(0, MAX_PRODUCT_EXTRA_IMAGES);
+    for (const url of cleanExtras) this.assertValidShopPhotoUrl(url);
+    return { imageUrl: cleanMain, images: cleanExtras };
   }
 
   async register(dto: RegisterOwnerDto) {
@@ -625,7 +652,10 @@ export class OwnerService {
         stockMovements: {
           orderBy: { createdAt: 'desc' },
           take: 20,
-          include: { actor: { select: { id: true, name: true } } },
+          include: {
+            actor: { select: { id: true, name: true, role: true } },
+            order: { select: { code: true } },
+          },
         },
       },
     });
@@ -633,17 +663,7 @@ export class OwnerService {
     return {
       data: {
         ...this.mapProduct(p),
-        stockLog: p.stockMovements.map((m) => ({
-          id: m.id,
-          type: m.type,
-          delta: m.delta,
-          stockBefore: m.stockBefore,
-          stockAfter: m.stockAfter,
-          reason: m.reason,
-          note: m.note,
-          actor: m.actor,
-          createdAt: m.createdAt,
-        })),
+        stockLog: p.stockMovements.map((m) => this.mapStockMovement(m)),
       },
     };
   }
@@ -653,11 +673,8 @@ export class OwnerService {
     this.assertShopWritable(shop);
     const category = await this.resolveCategory(dto.categoryId, dto.category);
     const sku = dto.sku?.trim() || (await this.generateSku(dto.name));
-    const productImages = Array.isArray(dto.images) ? dto.images : [];
-    for (const url of [dto.imageUrl, ...productImages]) {
-      if (typeof url === 'string' && url.trim())
-        this.assertValidShopPhotoUrl(url.trim());
-    }
+    const { imageUrl: cleanImageUrl, images: productImages } =
+      this.sanitizeProductImages(dto.imageUrl, dto.images);
     const discountPercent = dto.discountPercent
       ? Math.min(99, Math.max(0, Number(dto.discountPercent)))
       : null;
@@ -673,7 +690,7 @@ export class OwnerService {
         name: dto.name.trim(),
         sku,
         description: dto.description?.trim() || null,
-        imageUrl: dto.imageUrl?.trim() || null,
+        imageUrl: cleanImageUrl,
         ...(productImages.length ? { images: productImages } : {}),
         price: Number(dto.price),
         discountPercent,
@@ -734,6 +751,16 @@ export class OwnerService {
           ? parsedFlashEnd
           : null
         : existing.flashSaleEndsAt;
+    // Foto hanya diubah bila klien mengirimkannya; bila dikirim, wajib bersih
+    // & valid (sebelumnya update melewatkan validasi URL foto sama sekali).
+    const hasImageUpdate =
+      dto.imageUrl !== undefined || Array.isArray(dto.images);
+    const cleanedImages = hasImageUpdate
+      ? this.sanitizeProductImages(
+          dto.imageUrl !== undefined ? dto.imageUrl : existing.imageUrl,
+          dto.images !== undefined ? dto.images : existing.images,
+        )
+      : null;
     const product = await this.prisma.product.update({
       where: { id },
       data: {
@@ -744,11 +771,9 @@ export class OwnerService {
           dto.description !== undefined
             ? dto.description?.trim() || null
             : existing.description,
-        imageUrl:
-          dto.imageUrl !== undefined
-            ? dto.imageUrl?.trim() || null
-            : existing.imageUrl,
-        ...(Array.isArray(dto.images) ? { images: dto.images } : {}),
+        ...(cleanedImages
+          ? { imageUrl: cleanedImages.imageUrl, images: cleanedImages.images }
+          : {}),
         price: dto.price !== undefined ? Number(dto.price) : existing.price,
         discountPercent: nextDiscountPercent,
         flashSaleEndsAt: nextFlashSaleEndsAt,
@@ -1801,6 +1826,8 @@ export class OwnerService {
           minStock: p.minStock,
           stockUnit: p.stockUnit,
           category: p.category?.name ?? '-',
+          imageUrl: p.imageUrl ?? null,
+          images: Array.isArray(p.images) ? p.images : [],
         })),
       },
     };
@@ -1851,6 +1878,61 @@ export class OwnerService {
     return { data: { todayTotal, yesterdayTotal, changePercent, series } };
   }
 
+  /**
+   * Kategori mutasi untuk filter riwayat stok pemilik:
+   * - penjualan: stok keluar karena pesanan (orderId terisi, delta negatif)
+   * - restock: stok masuk non-pesanan (stok awal / tambah stok manual)
+   * - penyesuaian: sisanya (koreksi manual, ADJUST staf, stok kembali dari
+   *   pesanan batal/kedaluwarsa)
+   * Logika sama dengan mapStockMovement staf agar konsisten antar-panel.
+   */
+  private stockMovementKind(movement: {
+    orderId?: string | null;
+    delta: number;
+    type: string;
+  }): 'penjualan' | 'restock' | 'penyesuaian' {
+    if (movement.orderId)
+      return movement.delta < 0 ? 'penjualan' : 'penyesuaian';
+    return movement.type === StockMovementType.IN
+      ? 'restock'
+      : 'penyesuaian';
+  }
+
+  private stockActorRole(role?: string | null): string {
+    switch (role) {
+      case UserRole.OWNER:
+        return 'Pemilik';
+      case UserRole.STAFF:
+        return 'Staf / Kasir';
+      case UserRole.CUSTOMER:
+        return 'Pelanggan';
+      case UserRole.ADMIN:
+        return 'Admin';
+      default:
+        return 'Sistem';
+    }
+  }
+
+  private mapStockMovement(m: any) {
+    return {
+      id: m.id,
+      type: m.type,
+      kind: this.stockMovementKind(m),
+      delta: m.delta,
+      quantityDelta: m.delta,
+      stockBefore: m.stockBefore,
+      stockAfter: m.stockAfter,
+      reason: m.reason,
+      note: m.note,
+      actorId: m.actorId ?? null,
+      actor: m.actor ?? null,
+      actorRole: m.actor ? this.stockActorRole(m.actor.role) : 'Sistem',
+      orderId: m.orderId ?? null,
+      orderCode: m.order?.code ?? null,
+      createdAt: m.createdAt,
+    };
+  }
+
   async listStockMovements(ownerId: string, productId: string, query: any) {
     const shop = await this.getOwnedShop(ownerId);
     const product = await this.prisma.product.findFirst({
@@ -1877,29 +1959,13 @@ export class OwnerService {
         skip,
         take,
         orderBy: { createdAt: 'desc' },
-        include: { actor: { select: { id: true, name: true } } },
+        include: {
+          actor: { select: { id: true, name: true, role: true } },
+          order: { select: { code: true } },
+        },
       }),
     ]);
-    const data = items.map((m) => ({
-      id: m.id,
-      type: m.type,
-      kind:
-        m.type === StockMovementType.IN
-          ? 'stok_awal'
-          : m.type === StockMovementType.OUT
-            ? 'penjualan'
-            : 'penyesuaian',
-      delta: m.delta,
-      quantityDelta: m.delta,
-      stockBefore: m.stockBefore,
-      stockAfter: m.stockAfter,
-      reason: m.reason,
-      note: m.note,
-      actorId: m.actorId,
-      actor: m.actor,
-      orderId: m.orderId,
-      createdAt: m.createdAt,
-    }));
+    const data = items.map((m) => this.mapStockMovement(m));
     return { data, meta: { page, limit, total } };
   }
 

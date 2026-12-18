@@ -13,6 +13,7 @@ import {
 import type { Response } from 'express';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { UserRole } from '@prisma/client';
+import { Throttle } from '@nestjs/throttler';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
 import { Roles } from '../common/decorators/roles.decorator';
@@ -76,6 +77,12 @@ export class OwnerController {
     return this.service.dashboard(user.id, range);
   }
 
+  /** Tanda tangan upload foto produk ke Cloudinary (folder ratis/products). */
+  @Throttle({ default: { limit: 30, ttl: 60000 } })
+  @Post('products/photo/sign')
+  signProductPhoto() {
+    return this.service.signProductPhotoUpload();
+  }
   @Get('products') listProducts(
     @CurrentUser() user: AuthUser,
     @Query() query: any,
