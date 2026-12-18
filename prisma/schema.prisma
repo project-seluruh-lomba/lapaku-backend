@@ -193,6 +193,7 @@ model Shop {
   notifications       Notification[]
   conversations       Conversation[]
   followers           ShopFollow[]         @relation("ShopFollowers")
+  visits              ShopVisit[]          @relation("ShopVisits")
 
   @@index([status])
   @@index([createdAt])
@@ -212,6 +213,22 @@ model ShopFollow {
 
   @@unique([userId, shopId])
   @@index([shopId])
+}
+
+/// Kunjungan halaman storefront toko untuk statistik pemilik.
+/// Satu baris per kunjungan; `visitorId` (UUID browser) dipakai untuk
+/// deduplikasi kunjungan berulang dalam jendela waktu singkat.
+model ShopVisit {
+  id        String   @id @default(cuid())
+  shopId    String
+  visitorId String?
+  source    String?
+  createdAt DateTime @default(now())
+
+  shop Shop @relation("ShopVisits", fields: [shopId], references: [id], onDelete: Cascade)
+
+  @@index([shopId, createdAt])
+  @@index([shopId, visitorId, createdAt])
 }
 
 model ShopStatusHistory {

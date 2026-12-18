@@ -21,6 +21,7 @@ import type { AuthUser } from '../common/decorators/current-user.decorator';
 import { OwnerService } from './owner.service';
 import { ResubmitShopDto } from './dto/resubmit-shop.dto';
 import { UpdateShopDto } from './dto/update-shop.dto';
+import { UpdateShopPhotoDto } from './dto/update-shop-photo.dto';
 import { CreateProductDto } from './dto/create-product.dto';
 import { UpdateProductDto } from './dto/update-product.dto';
 import { AdjustStockDto } from './dto/adjust-stock.dto';
@@ -54,6 +55,12 @@ export class OwnerController {
     @Body() dto: UpdateShopDto,
   ) {
     return this.service.updateShop(user.id, dto);
+  }
+  @Patch('shop/photo') updateShopPhoto(
+    @CurrentUser() user: AuthUser,
+    @Body() dto: UpdateShopPhotoDto,
+  ) {
+    return this.service.updateShopPhoto(user.id, dto.photoUrl);
   }
   @Post('shop/resubmit') resubmit(
     @CurrentUser() user: AuthUser,
@@ -258,6 +265,9 @@ export class OwnerController {
     @CurrentUser() user: AuthUser,
   ) {
     return this.service.getStorefrontPreview(user.id);
+  }
+  @Get('storefront-visits') storefrontVisits(@CurrentUser() user: AuthUser) {
+    return this.service.storefrontVisits(user.id);
   }
 
   @Get('reports/export')

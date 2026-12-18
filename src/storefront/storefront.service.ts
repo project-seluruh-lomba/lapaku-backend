@@ -28,6 +28,9 @@ import { CreateOrderDto } from './dto/create-order.dto';
 import { ListPublicProductsQueryDto } from './dto/list-products.dto';
 import { MyOrdersQueryDto } from './dto/my-orders-query.dto';
 
+/** Kunjungan berulang dari browser yang sama dalam jendela ini dihitung sekali. */
+const VISIT_DEDUPE_WINDOW_MS = 30 * 60 * 1000;
+
 type CustomerOrderPayload = Prisma.OrderGetPayload<{
   include: { items: true };
 }> & {
@@ -157,6 +160,44 @@ export class StorefrontService {
       select: { id: true, name: true, slug: true },
     });
     return { data: categories };
+  }
+
+  /**
+   * Mencatat kunjungan halaman storefront untuk statistik pemilik toko.
+   * Kunjungan berulang dari browser yang sama dalam 30 menit tidak
+   * dihitung dua kali agar angka tidak menggelembung saat halaman dibuka ulang.
+   */
+  async recordVisit(
+    slug: string,
+    payload: { visitorId?: string; source?: string },
+  ) {
+    const shop = await this.prisma.shop.findFirst({
+      where: { slug, status: ShopStatus.aktif },
+      select: { id: true },
+    });
+    if (!shop) throw new NotFoundException('Toko tidak ditemukan');
+
+    const visitorId = payload.visitorId?.trim().slice(0, 64) || null;
+    if (visitorId) {
+      const recent = await this.prisma.shopVisit.findFirst({
+        where: {
+          shopId: shop.id,
+          visitorId,
+          createdAt: { gte: new Date(Date.now() - VISIT_DEDUPE_WINDOW_MS) },
+        },
+        select: { id: true },
+      });
+      if (recent) return { data: { recorded: false } };
+    }
+
+    await this.prisma.shopVisit.create({
+      data: {
+        shopId: shop.id,
+        visitorId,
+        source: payload.source?.trim().slice(0, 200) || null,
+      },
+    });
+    return { data: { recorded: true } };
   }
 
   async listProducts(query: ListPublicProductsQueryDto) {

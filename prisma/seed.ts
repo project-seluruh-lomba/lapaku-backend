@@ -81,7 +81,7 @@ function loadLegacy() {
   return JSON.parse(fs.readFileSync(p, 'utf8'));
 }
 async function main() {
-  const adminEmail = (process.env.ADMIN_SEED_EMAIL || 'admin@ratis.id').toLowerCase();
+  const adminEmail = (process.env.ADMIN_SEED_EMAIL || 'admin@lapaku.id').toLowerCase();
   const adminPass = process.env.ADMIN_SEED_PASSWORD || 'Admin123!';
   const passwordHash = await bcrypt.hash(adminPass, 10);
   const defaultHash = await bcrypt.hash('Password123!', 10);

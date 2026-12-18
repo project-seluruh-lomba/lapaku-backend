@@ -36,6 +36,7 @@ import {
   parseDateEndWib,
   parseDateStartWib,
   slugify,
+  startOfDayWib,
 } from '../common/utils/helpers';
 import {
   notifyCustomer,
@@ -217,6 +218,23 @@ export class OwnerService {
    * untuk pendaftaran owner; frontend mengunggah berkas langsung lalu
    * mengirim secure_url sebagai `photoUrl` pada register.
    */
+  /**
+   * URL Cloudinary dari cloud lain ditolak; URL cloud sendiri (hasil
+   * signed upload) dan nama berkas legacy dari multipart tetap diterima.
+   */
+  private assertValidShopPhotoUrl(photoUrl: string | null) {
+    const cloudinary = this.cloudinaryConfig();
+    if (
+      cloudinary &&
+      photoUrl?.startsWith('https://res.cloudinary.com/') &&
+      !photoUrl.startsWith(
+        `https://res.cloudinary.com/${cloudinary.cloudName}/image/upload/`,
+      )
+    ) {
+      throw new BadRequestException('URL foto usaha tidak valid.');
+    }
+  }
+
   signShopPhotoUpload() {
     const cloudinary = this.cloudinaryConfig();
     if (!cloudinary) {
@@ -257,18 +275,7 @@ export class OwnerService {
     const nib = this.normalizeNib(dto.nib, null);
     const tagline = dto.tagline?.trim() || null;
     const photoUrl = dto.photoUrl?.trim() || null;
-    // URL Cloudinary dari cloud lain ditolak; URL cloud sendiri (hasil
-    // signed upload) dan nama berkas legacy dari multipart tetap diterima.
-    const cloudinary = this.cloudinaryConfig();
-    if (
-      cloudinary &&
-      photoUrl?.startsWith('https://res.cloudinary.com/') &&
-      !photoUrl.startsWith(
-        `https://res.cloudinary.com/${cloudinary.cloudName}/image/upload/`,
-      )
-    ) {
-      throw new BadRequestException('URL foto usaha tidak valid.');
-    }
+    this.assertValidShopPhotoUrl(photoUrl);
     try {
       const created = await this.prisma.$transaction(async (tx) => {
         const user = await tx.user.create({
@@ -347,6 +354,24 @@ export class OwnerService {
   async getShop(ownerId: string) {
     const shop = await this.getOwnedShop(ownerId);
     return { data: this.mapShopDetail(shop) };
+  }
+
+  /**
+   * Ganti foto sampul toko. Berbeda dengan updateShop, perubahan ini
+   * diizinkan juga saat toko masih pending agar sampul bisa dilengkapi
+   * sebelum verifikasi selesai; toko nonaktif tetap tidak bisa diubah.
+   */
+  async updateShopPhoto(ownerId: string, rawPhotoUrl: string) {
+    const shop = await this.getOwnedShop(ownerId);
+    if (shop.status === ShopStatus.nonaktif)
+      throw new ConflictException('Toko nonaktif tidak dapat diubah.');
+    const photoUrl = rawPhotoUrl.trim();
+    this.assertValidShopPhotoUrl(photoUrl);
+    const updated = await this.prisma.shop.update({
+      where: { id: shop.id },
+      data: { photoUrl },
+    });
+    return { data: this.mapShopDetail(updated) };
   }
 
   async updateShop(ownerId: string, dto: any) {
@@ -1765,6 +1790,51 @@ export class OwnerService {
         })),
       },
     };
+  }
+
+  /**
+   * Rekap kunjungan storefront hari ini (WIB): total hari ini, total kemarin
+   * sebagai pembanding, persentase naik/turun yang dihitung sistem, dan seri
+   * 12 bucket dua jam untuk diagram.
+   */
+  async storefrontVisits(ownerId: string) {
+    const shop = await this.getOwnedShop(ownerId);
+    const startToday = startOfDayWib();
+    const startYesterday = new Date(startToday.getTime() - 24 * 60 * 60 * 1000);
+    const [todayVisits, yesterdayTotal] = await Promise.all([
+      this.prisma.shopVisit.findMany({
+        where: { shopId: shop.id, createdAt: { gte: startToday } },
+        select: { createdAt: true },
+      }),
+      this.prisma.shopVisit.count({
+        where: {
+          shopId: shop.id,
+          createdAt: { gte: startYesterday, lt: startToday },
+        },
+      }),
+    ]);
+
+    const series = Array.from({ length: 12 }, (_, index) => ({
+      label: `${String(index * 2).padStart(2, '0')}-${String(index * 2 + 2).padStart(2, '0')}`,
+      count: 0,
+    }));
+    for (const visit of todayVisits) {
+      const hourWib = new Date(
+        visit.createdAt.getTime() + 7 * 60 * 60 * 1000,
+      ).getUTCHours();
+      series[Math.min(11, Math.floor(hourWib / 2))].count += 1;
+    }
+
+    const todayTotal = todayVisits.length;
+    const changePercent =
+      yesterdayTotal === 0
+        ? todayTotal > 0
+          ? 100
+          : 0
+        : Math.round(((todayTotal - yesterdayTotal) / yesterdayTotal) * 1000) /
+          10;
+
+    return { data: { todayTotal, yesterdayTotal, changePercent, series } };
   }
 
   async listStockMovements(ownerId: string, productId: string, query: any) {
