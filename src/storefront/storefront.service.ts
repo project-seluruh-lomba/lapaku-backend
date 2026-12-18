@@ -138,7 +138,7 @@ export class StorefrontService {
             minStock: true,
             sold: true,
           discountPercent: true,
-          flashSaleEndsAt: true, ratingAvg: true, ratingCount: true,
+          flashSaleEndsAt: true, ratingAvg: true, ratingCount: true, imageUrl: true, images: true,
             category: { select: { id: true, name: true, slug: true } },
           },
         },
@@ -236,7 +236,7 @@ export class StorefrontService {
           minStock: true,
           sold: true,
           discountPercent: true,
-          flashSaleEndsAt: true, ratingAvg: true, ratingCount: true,
+          flashSaleEndsAt: true, ratingAvg: true, ratingCount: true, imageUrl: true, images: true,
           category: { select: { id: true, name: true, slug: true } },
           shop: { select: { id: true, name: true, slug: true } },
         },
@@ -269,7 +269,7 @@ export class StorefrontService {
         minStock: true,
         sold: true,
           discountPercent: true,
-          flashSaleEndsAt: true, ratingAvg: true, ratingCount: true,
+          flashSaleEndsAt: true, ratingAvg: true, ratingCount: true, imageUrl: true, images: true,
         category: { select: { id: true, name: true, slug: true } },
         shop: {
           select: {
@@ -326,7 +326,7 @@ export class StorefrontService {
           minStock: true,
           stockUnit: true,
           discountPercent: true,
-          flashSaleEndsAt: true, ratingAvg: true, ratingCount: true,
+          flashSaleEndsAt: true, ratingAvg: true, ratingCount: true, imageUrl: true, images: true,
         },
       });
       if (products.length !== productIds.length)

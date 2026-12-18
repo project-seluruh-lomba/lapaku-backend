@@ -1,6 +1,7 @@
 import { Type } from 'class-transformer';
 import {
   Allow,
+  IsArray,
   IsBoolean,
   IsDateString,
   IsIn,
@@ -83,6 +84,13 @@ export class CreateProductDto {
   @IsString()
   @MaxLength(500)
   imageUrl?: string;
+
+  /** Galeri foto tambahan (URL Cloudinary hasil signed upload). */
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  @MaxLength(500, { each: true })
+  images?: string[];
 
   /** Diskon Flash Sale persen (0–99); kosong/0 = tidak ada flash sale. */
   @IsOptional()

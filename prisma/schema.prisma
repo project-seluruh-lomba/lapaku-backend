@@ -264,6 +264,9 @@ model Product {
   name            String
   sku             String?
   description     String?              @db.Text
+  // Foto produk: gambar utama (URL Cloudinary) + galeri tambahan (array URL).
+  imageUrl        String?
+  images          Json?
   price           Int
   discountPercent Int?
   flashSaleEndsAt DateTime?

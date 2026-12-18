@@ -653,6 +653,11 @@ export class OwnerService {
     this.assertShopWritable(shop);
     const category = await this.resolveCategory(dto.categoryId, dto.category);
     const sku = dto.sku?.trim() || (await this.generateSku(dto.name));
+    const productImages = Array.isArray(dto.images) ? dto.images : [];
+    for (const url of [dto.imageUrl, ...productImages]) {
+      if (typeof url === 'string' && url.trim())
+        this.assertValidShopPhotoUrl(url.trim());
+    }
     const discountPercent = dto.discountPercent
       ? Math.min(99, Math.max(0, Number(dto.discountPercent)))
       : null;
@@ -668,6 +673,8 @@ export class OwnerService {
         name: dto.name.trim(),
         sku,
         description: dto.description?.trim() || null,
+        imageUrl: dto.imageUrl?.trim() || null,
+        ...(productImages.length ? { images: productImages } : {}),
         price: Number(dto.price),
         discountPercent,
         flashSaleEndsAt,
@@ -737,6 +744,11 @@ export class OwnerService {
           dto.description !== undefined
             ? dto.description?.trim() || null
             : existing.description,
+        imageUrl:
+          dto.imageUrl !== undefined
+            ? dto.imageUrl?.trim() || null
+            : existing.imageUrl,
+        ...(Array.isArray(dto.images) ? { images: dto.images } : {}),
         price: dto.price !== undefined ? Number(dto.price) : existing.price,
         discountPercent: nextDiscountPercent,
         flashSaleEndsAt: nextFlashSaleEndsAt,
@@ -2091,6 +2103,8 @@ export class OwnerService {
       soldPeriod: 'total',
       etalase: p.etalaseStatus,
       description: p.description,
+      imageUrl: p.imageUrl ?? null,
+      images: Array.isArray(p.images) ? p.images : [],
       favorite: p.favorite,
       seasonal: p.seasonal,
       isActive: p.isActive,
