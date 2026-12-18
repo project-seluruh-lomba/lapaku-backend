@@ -45,7 +45,9 @@ type PendingInput = {
  * - Register email/Google TIDAK membuat akun User. Data pendaftaran ditahan di
  *   PendingCustomerRegistration sampai OTP HP terverifikasi.
  * - Login Google hanya untuk akun yang sudah register via Google; akun Google
- *   yang belum terdaftar DITOLAK (tidak dibuatkan akun diam-diam).
+ *   yang belum terdaftar DITOLAK (tidak dibuatkan akun diam-diam). Pengecualian:
+ *   bila email terverifikasi Google sama persis dengan akun CUSTOMER
+ *   email/password yang ada, `googleSub` ditautkan (linking) ke akun itu.
  */
 @Injectable()
 export class CustomerAuthService {
@@ -180,7 +182,7 @@ export class CustomerAuthService {
     if (byEmail) {
       if (input.method === 'google' && !byEmail.googleSub) {
         throw new ConflictException(
-          'Email ini sudah terdaftar dengan email/password. Silakan login dengan email.',
+          'Email ini sudah terdaftar dengan email/password. Silakan login — akun Google dengan email yang sama akan ditautkan otomatis.',
         );
       }
       if (byEmail.googleSub) {
@@ -543,26 +545,27 @@ export class CustomerAuthService {
   async googleLogin(dto: GoogleLoginDto) {
     const profile = await this.resolveGoogleProfile(dto);
 
-    const user = await this.prisma.user.findUnique({
+    let user = await this.prisma.user.findUnique({
       where: { googleSub: profile.sub },
     });
 
     if (!user) {
       const byEmail = await this.prisma.user.findUnique({
         where: { email: profile.email },
-        select: { id: true, googleSub: true, role: true },
       });
       if (byEmail && byEmail.role === UserRole.CUSTOMER && !byEmail.googleSub) {
-        throw new HttpException(
-          {
-            message:
-              'Email ini sudah terdaftar dengan email/password. Silakan login dengan email.',
-            code: 'GOOGLE_EMAIL_REGISTERED_WITH_PASSWORD',
-          },
-          HttpStatus.FORBIDDEN,
-        );
-      }
-      if (byEmail) {
+        // Linking akun: `resolveGoogleProfile` hanya mengembalikan profil
+        // bila `email_verified` dari Google true, dan lookup di atas memakai
+        // email yang sama persis, jadi kepemilikan email sudah terbukti oleh Google.
+        // Akun nonaktif tidak ditautkan dan login tetap ditolak.
+        if (!byEmail.isActive) {
+          throw new ForbiddenException('Akun dinonaktifkan.');
+        }
+        user = await this.prisma.user.update({
+          where: { id: byEmail.id },
+          data: { googleSub: profile.sub },
+        });
+      } else if (byEmail) {
         throw new HttpException(
           {
             message:
@@ -571,17 +574,18 @@ export class CustomerAuthService {
           },
           HttpStatus.FORBIDDEN,
         );
+      } else {
+        // Inti aturan: akun Google yang belum pernah register ditolak,
+        // TIDAK dibuatkan akun pelanggan diam-diam.
+        throw new HttpException(
+          {
+            message:
+              'Akun Google ini belum terdaftar. Silakan daftar terlebih dahulu.',
+            code: 'GOOGLE_NOT_REGISTERED',
+          },
+          HttpStatus.FORBIDDEN,
+        );
       }
-      // Inti aturan: akun Google yang belum pernah register ditolak,
-      // TIDAK dibuatkan akun pelanggan diam-diam.
-      throw new HttpException(
-        {
-          message:
-            'Akun Google ini belum terdaftar. Silakan daftar terlebih dahulu.',
-          code: 'GOOGLE_NOT_REGISTERED',
-        },
-        HttpStatus.FORBIDDEN,
-      );
     }
 
     if (user.role !== UserRole.CUSTOMER) {

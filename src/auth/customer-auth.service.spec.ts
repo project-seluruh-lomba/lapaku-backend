@@ -41,6 +41,11 @@ describe('CustomerAuthService', () => {
         findUnique: jest.fn(async () => null),
         findFirst: jest.fn(async () => null),
         create: jest.fn(async () => ({ ...customerRow })),
+        update: jest.fn(async ({ data }: any) => ({
+          ...customerRow,
+          avatarUrl: null,
+          ...data,
+        })),
       },
       pendingCustomerRegistration: {
         findFirst: jest.fn(async () => null),
@@ -209,21 +214,66 @@ describe('CustomerAuthService', () => {
       expect(jwt.signAsync).not.toHaveBeenCalled();
     });
 
-    it('menolak Google bila email sudah terdaftar dengan password', async () => {
+    it('menautkan googleSub ke akun password CUSTOMER aktif lalu login berhasil', async () => {
       prisma.user.findUnique
         .mockResolvedValueOnce(null) // by googleSub
         .mockResolvedValueOnce({
+          ...customerRow,
           id: 'user-2',
-          role: UserRole.CUSTOMER,
           googleSub: null,
+        });
+      prisma.user.update.mockResolvedValue({
+        ...customerRow,
+        id: 'user-2',
+        googleSub: 'google-sub-1',
+        avatarUrl: null,
+      });
+
+      const session = await service.googleLogin({
+        idToken: 'token-google-valid',
+      });
+
+      expect(prisma.user.update).toHaveBeenCalledWith({
+        where: { id: 'user-2' },
+        data: { googleSub: 'google-sub-1' },
+      });
+      expect(session.accessToken).toBe('jwt-token');
+      expect(session.user.id).toBe('user-2');
+      expect(session.user.authProvider).toBe('google');
+    });
+
+    it('tidak menautkan akun password yang nonaktif', async () => {
+      prisma.user.findUnique
+        .mockResolvedValueOnce(null) // by googleSub
+        .mockResolvedValueOnce({
+          ...customerRow,
+          googleSub: null,
+          isActive: false,
+        });
+
+      await expect(
+        service.googleLogin({ idToken: 'token-google-valid' }),
+      ).rejects.toThrow(/dinonaktifkan/i);
+      expect(prisma.user.update).not.toHaveBeenCalled();
+      expect(jwt.signAsync).not.toHaveBeenCalled();
+    });
+
+    it('menolak bila email sudah tertaut ke akun Google lain', async () => {
+      prisma.user.findUnique
+        .mockResolvedValueOnce(null) // by googleSub
+        .mockResolvedValueOnce({
+          ...customerRow,
+          googleSub: 'google-sub-lain',
         });
 
       const error = await service
         .googleLogin({ idToken: 'token-google-valid' })
         .catch((e) => e);
       expect(error.getResponse()).toMatchObject({
-        code: 'GOOGLE_EMAIL_REGISTERED_WITH_PASSWORD',
+        code: 'GOOGLE_EMAIL_REGISTERED_OTHER_ROLE',
       });
+      expect(prisma.user.update).not.toHaveBeenCalled();
+      expect(jwt.signAsync).not.toHaveBeenCalled();
     });
 
     it('login dengan authorization code menukar kode di server', async () => {
